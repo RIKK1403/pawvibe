@@ -10,9 +10,4 @@ class PageController extends Controller
     {
         return view('home');
     }
-
-    public function chat(): View
-    {
-        return view('chat');
-    }
 }

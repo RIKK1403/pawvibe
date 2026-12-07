@@ -1,32 +1,246 @@
-/* PawVibe — Telekonsultasi Hub (Chat, Voice Call, Video Call) */
+/* PawVibe — Telekonsultasi Hub: chat, voice call, video call (WebRTC) antar akun. */
 (() => {
   "use strict";
+  const cfg = window.PAWVIBE;
+  if (!cfg) return;
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const fmt = (s) => String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
-  const swap = (el, on, off) => { el.classList.add(...on); el.classList.remove(...off); };
-
-  const IMG = {
-    sarah: $("#active-partner-avatar").getAttribute("src"),
-    boni: $("#video-pip-img").getAttribute("src"),
+  const fmtClock = (iso) => (iso ? new Date(iso).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(".", ":") : "");
+  const fmtWhen = (iso) => {
+    if (!iso) return "";
+    const d = new Date(iso), n = new Date();
+    return d.toDateString() === n.toDateString() ? fmtClock(iso) : d.toLocaleDateString("id-ID", { day: "numeric", month: "short" });
   };
+  const initials = (n) => (n || "?").replace(/^Drh\.\s*/i, "").split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase();
+  const swap = (el, on, off) => { el.classList.add(...on); el.classList.remove(...off); };
+  const show = (el, on, display = "flex") => { el.hidden = !on; el.classList.toggle("hidden", !on); el.classList.toggle(display, on); el.style.display = on ? "" : "none"; };
 
-  /* ---------- Toast ---------- */
+  const me = cfg.me, active = cfg.active, isDokter = me.role === "dokter";
+  const PET = { cat: "Kucing", dog: "Anjing", rabbit: "Kelinci", exotic: "Hewan eksotis & burung" };
+
+  /* ---------- Toast & API ---------- */
   const toastEl = $("#hub-toast");
   let toastTimer;
   const toast = (msg) => {
     toastEl.textContent = msg;
-    toastEl.hidden = false;
-    toastEl.classList.remove("hidden");
+    show(toastEl, true, "block");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastEl.hidden = true; toastEl.classList.add("hidden"); }, 3500);
+    toastTimer = setTimeout(() => show(toastEl, false, "block"), 4000);
+  };
+  const api = async (url, { method = "GET", json, form, keepalive } = {}) => {
+    const headers = { Accept: "application/json", "X-Requested-With": "XMLHttpRequest", "X-CSRF-TOKEN": cfg.csrf };
+    let body;
+    if (json !== undefined) { headers["Content-Type"] = "application/json"; body = JSON.stringify(json); }
+    if (form) body = form;
+    const res = await fetch(url, { method, headers, body, credentials: "same-origin", keepalive });
+    let data = {};
+    try { data = await res.json(); } catch (e) { /* bukan JSON */ }
+    if (!res.ok) {
+      const msg = data.errors ? Object.values(data.errors).flat().join(" ") : data.message || "Permintaan gagal (" + res.status + ").";
+      const err = new Error(msg); err.status = res.status; throw err;
+    }
+    return data;
   };
 
-  /* ---------- Mikrofon / kamera ---------- */
-  const hasMedia = () => !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
-  const stopStream = (s) => s && s.getTracks().forEach((t) => t.stop());
+  /* ---------- Header peran ---------- */
+  $("#role-badge-text").textContent = (isDokter ? "Dokter Hewan" : "Pemilik Hewan") + " • " + me.name;
+  $("#sidebar-list-title").textContent = isDokter ? "Antrean Pasien" : "Sesi Konsultasi";
+  $("#sidebar-list-subtitle").textContent = cfg.conversations.length + (isDokter ? " percakapan pasien" : " percakapan");
 
-  /* ---------- Tombol toggle (mic / speaker / cam) ---------- */
+  /* ---------- Daftar percakapan ---------- */
+  const list = $("#thread-list");
+  const mkAvatar = (name, size, extra = "") => {
+    const d = document.createElement("div");
+    d.className = `${size} rounded-full bg-light-secondary-container text-light-on-secondary-container flex items-center justify-center shrink-0 font-hub-label text-hub-label-lg ${extra}`;
+    d.setAttribute("aria-hidden", "true");
+    d.textContent = initials(name);
+    return d;
+  };
+  cfg.conversations.forEach((c) => {
+    const a = document.createElement("a");
+    a.href = c.url;
+    a.dataset.thread = "";
+    a.dataset.search = (c.partner_name + " " + c.pet_name).toLowerCase();
+    const on = active && c.id === active.id;
+    a.className = "bg-light-surface-container-lowest rounded-[12px] p-3 flex items-start gap-3 cursor-pointer transition-colors duration-state-change " +
+      (on ? "border-2 border-light-primary" : "border border-light-outline-variant hover:bg-light-surface-container-low");
+    const body = document.createElement("div");
+    body.className = "flex-1 min-w-0";
+    const row = document.createElement("div");
+    row.className = "flex items-center justify-between gap-1";
+    const h = document.createElement("h3"); h.className = "font-hub-title text-hub-title-md text-light-on-surface truncate"; h.textContent = c.partner_name;
+    const t = document.createElement("span"); t.className = "font-hub-body text-hub-body-sm text-light-on-surface-variant tabular-nums shrink-0"; t.textContent = fmtWhen(c.last_at);
+    row.append(h, t);
+    const pet = document.createElement("p"); pet.className = "font-hub-label text-hub-label-sm text-light-primary"; pet.textContent = c.pet_name + " • " + (PET[c.pet_type] || c.pet_type);
+    const last = document.createElement("p"); last.className = "font-hub-body text-hub-body-sm text-light-on-surface-variant truncate"; last.textContent = c.last_body || "Belum ada pesan";
+    body.append(row, pet, last);
+    a.append(mkAvatar(c.partner_name, "w-11 h-11"), body);
+    list.append(a);
+  });
+  show($("#thread-empty"), cfg.conversations.length === 0, "block");
+  $("#thread-search").addEventListener("input", (e) => {
+    const q = e.target.value.trim().toLowerCase();
+    let n = 0;
+    $$("[data-thread]").forEach((t) => {
+      const ok = !q || t.dataset.search.includes(q);
+      t.hidden = !ok; t.classList.toggle("hidden", !ok); t.classList.toggle("flex", ok);
+      if (ok) n++;
+    });
+    const empty = $("#thread-empty");
+    empty.textContent = q ? "Tidak ada percakapan yang cocok." : "Belum ada percakapan.";
+    show(empty, n === 0, "block");
+  });
+  if (!isDokter) { const nc = $("#new-consult"); nc.href = cfg.urls.index + "?new=1"; show(nc, true, "inline-flex"); }
+
+  /* ---------- Belum ada percakapan terpilih ---------- */
+  if (!active) {
+    show($("#conversation-view"), false);
+    show($("#empty-state"), true);
+    show($("#pet-card"), false);
+    if (isDokter) {
+      $("#empty-title").textContent = "Belum ada pasien";
+      $("#empty-text").textContent = "Pemilik hewan akan muncul di sini setelah memulai konsultasi dengan Anda.";
+    } else {
+      $("#empty-title").textContent = "Mulai konsultasi baru";
+      $("#empty-text").textContent = "Pilih dokter hewan dan ceritakan hewan Anda. Setelah itu Anda bisa chat, voice call, atau video call.";
+      const sel = $("#start-dokter");
+      cfg.doctors.forEach((d) => { const o = document.createElement("option"); o.value = d.id; o.textContent = d.name; sel.append(o); });
+      show($("#start-form"), true);
+      $("#start-form").addEventListener("submit", async (e) => {
+        e.preventDefault();
+        try {
+          const r = await api(cfg.urls.start, { method: "POST", json: { dokter_id: Number(sel.value), pet_name: $("#start-pet").value.trim(), pet_type: $("#start-type").value } });
+          location.href = r.url;
+        } catch (err) { toast(err.message); }
+      });
+    }
+    return;
+  }
+
+  /* ---------- Info percakapan aktif ---------- */
+  const partner = active.partner;
+  $("#active-partner-avatar").textContent = initials(partner.name);
+  $("#active-partner-name").textContent = partner.name;
+  $("#active-partner-meta").textContent = partner.subtitle + " • " + active.pet_name;
+  show($("#active-partner-badge-wrap"), partner.role === "dokter", "inline-flex");
+  $("#voice-avatar").textContent = initials(partner.name);
+  $("#video-avatar").textContent = initials(partner.name);
+  $("#voice-partner-name").textContent = partner.name;
+  $("#video-partner-name").textContent = partner.name;
+  $("#voice-subtitle").textContent = "Konsultasi Suara • " + active.pet_name;
+  $("#video-partner-sub").textContent = partner.subtitle;
+  $("#video-pet").textContent = active.pet_name + " • " + (PET[active.pet_type] || active.pet_type);
+  $("#chat-input").placeholder = "Tulis pesan untuk " + partner.name + "...";
+  $("#chat-divider").textContent = "Sesi Telekonsultasi #PV-" + active.id;
+  $("#pet-name").textContent = active.pet_name;
+  $("#pet-type").textContent = PET[active.pet_type] || active.pet_type;
+  $("#pet-owner").textContent = isDokter ? "Pemilik: " + partner.name : "Dokter: " + partner.name;
+
+  const soap = $("#soap-notes"), rx = $("#rx-notes");
+  const setRx = (text) => { $("#rx-view").textContent = text || "Belum ada resep dari dokter."; };
+  show($("#sidebar-vet-panel"), isDokter);
+  show($("#sidebar-owner-panel"), !isDokter);
+  if (isDokter) { soap.value = active.soap_notes || ""; rx.value = active.prescription || ""; } else setRx(active.prescription);
+
+  const chips = isDokter
+    ? ["Tolong kirim foto area yang bermasalah.", "Coba dekatkan kamera ke area yang sakit.", "Saya akan kirim resep sebentar lagi."]
+    : ["Nafsu makan hewan saya sudah membaik.", "Suhu tubuh hewan saya terlihat normal.", "Apakah perlu resep obat?"];
+  chips.forEach((txt) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "px-2.5 py-1 rounded-full bg-light-surface-container-low border border-light-outline-variant font-hub-label text-hub-label-sm text-light-on-surface-variant hover:text-light-primary";
+    b.textContent = "+ " + txt.replace(/\.$/, "");
+    b.addEventListener("click", () => { $("#chat-input").value = txt; $("#chat-input").focus(); });
+    $("#chip-row").append(b);
+  });
+
+  /* ---------- Chat ---------- */
+  const box = $("#chat-messages"), input = $("#chat-input");
+  const seen = new Set();
+  let lastMsgId = 0;
+  const addMessage = (m) => {
+    if (seen.has(m.id)) return;
+    seen.add(m.id);
+    lastMsgId = Math.max(lastMsgId, m.id);
+    const mine = m.sender_id === me.id;
+    const wrap = document.createElement("div");
+    wrap.className = "flex items-end gap-2.5 max-w-[82%]" + (mine ? " self-end" : "");
+    const bubble = document.createElement("div");
+    bubble.className = mine
+      ? "bg-light-primary text-light-on-primary rounded-[16px] rounded-br-[6px] p-3.5 flex flex-col gap-2"
+      : "bg-light-surface-container-lowest border border-light-outline-variant rounded-[16px] rounded-bl-[6px] p-3.5 flex flex-col gap-2";
+    if (m.image_url) {
+      const im = document.createElement("img");
+      im.src = m.image_url; im.alt = "Foto gejala"; im.className = "w-60 max-w-full max-h-60 object-cover rounded-[12px]";
+      bubble.append(im);
+    }
+    if (m.body) {
+      const p = document.createElement("p");
+      p.className = "font-hub-body text-hub-body-md text-pretty whitespace-pre-line " + (mine ? "" : "text-light-on-surface");
+      p.textContent = m.body;
+      bubble.append(p);
+    }
+    const t = document.createElement("span");
+    t.className = "font-hub-body text-hub-body-sm tabular-nums self-end " + (mine ? "text-light-primary-container" : "text-light-on-surface-variant");
+    t.textContent = fmtClock(m.created_at);
+    bubble.append(t);
+    if (!mine) wrap.append(mkAvatar(partner.name, "w-8 h-8", "text-hub-label-sm"));
+    wrap.append(bubble);
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
+    box.append(wrap);
+    if (mine || nearBottom) box.scrollTop = box.scrollHeight;
+  };
+  cfg.messages.forEach(addMessage);
+  box.scrollTop = box.scrollHeight;
+
+  $("#chat-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = input.value.trim();
+    if (!text) return;
+    input.value = "";
+    try { addMessage(await api(cfg.urls.messages, { method: "POST", json: { body: text } })); }
+    catch (err) { input.value = text; toast(err.message); }
+  });
+  const fileInput = $("#attach-input");
+  $$("[data-attach]").forEach((b) => b.addEventListener("click", () => fileInput.click()));
+  fileInput.addEventListener("change", async () => {
+    const f = fileInput.files && fileInput.files[0];
+    fileInput.value = "";
+    if (!f) return;
+    if (!f.type.startsWith("image/")) return toast("Hanya foto yang dapat dikirim.");
+    const fd = new FormData(); fd.append("image", f);
+    try { addMessage(await api(cfg.urls.messages, { method: "POST", form: fd })); toast("Foto terkirim ke chat."); }
+    catch (err) { toast(err.message); }
+  });
+
+  /* ---------- Catatan & resep (dokter) ---------- */
+  const saveNotes = (send) => api(cfg.urls.notes, { method: "POST", json: { soap_notes: soap.value, prescription: rx.value, send: !!send } });
+  $("#btn-save-soap").addEventListener("click", async () => {
+    try { await saveNotes(false); toast("Catatan klinis tersimpan."); } catch (err) { toast(err.message); }
+  });
+  $("#btn-send-rx").addEventListener("click", async () => {
+    if (!rx.value.trim()) return toast("Isi resep obat terlebih dahulu.");
+    try { const r = await saveNotes(true); if (r.message) addMessage(r.message); toast("Resep dikirim ke pemilik hewan."); }
+    catch (err) { toast(err.message); }
+  });
+
+  /* ---------- Tab Chat / Voice / Video ---------- */
+  const modeTabs = $$("[data-mode]");
+  const TAB_ON = ["bg-light-primary", "text-light-on-primary"];
+  const TAB_OFF = ["text-light-on-surface-variant", "hover:text-light-on-surface"];
+  const switchMode = (mode) => {
+    modeTabs.forEach((t) => {
+      const on = t.dataset.mode === mode;
+      t.setAttribute("aria-selected", String(on));
+      if (on) swap(t, TAB_ON, TAB_OFF); else swap(t, TAB_OFF, TAB_ON);
+    });
+    ["chat", "voice", "video"].forEach((m) => show($("#panel-" + m), m === mode));
+  };
+  modeTabs.forEach((t) => t.addEventListener("click", () => switchMode(t.dataset.mode)));
+  $$("[data-go]").forEach((b) => b.addEventListener("click", () => switchMode(b.dataset.go)));
+
+  /* ---------- Tombol toggle ---------- */
   const TOGGLES = {
     mic: { on: "mic", off: "mic_off", onLabel: "Bisukan mikrofon", offLabel: "Aktifkan mikrofon" },
     speaker: { on: "volume_up", off: "volume_off", onLabel: "Matikan speaker", offLabel: "Nyalakan speaker" },
@@ -40,307 +254,264 @@
     if (off) swap(btn, ["bg-light-error-container", "text-light-on-error-container"], ["bg-light-surface-container", "text-light-on-surface", "hover:bg-light-surface-container-high"]);
     else swap(btn, ["bg-light-surface-container", "text-light-on-surface", "hover:bg-light-surface-container-high"], ["bg-light-error-container", "text-light-on-error-container"]);
   };
-  const resetToggles = (panel) => $$("[data-toggle]", panel).forEach((b) => paintToggle(b, false));
-
-  /* ---------- Voice Call ---------- */
-  const voice = (() => {
-    const panel = $("#panel-voice");
-    const bars = $$("#voice-bars span");
-    const baseH = bars.map((b) => b.className.match(/h-(\d+)/)[1] * 4);
-    let stream, ctx, raf, timerId, secs = 0, active = false, token = 0;
-
-    const status = (state, text) => {
-      $("#voice-badge-text").textContent = text;
-      const badge = $("#voice-badge"), dot = $("#voice-dot");
-      const live = ["bg-success-container", "text-on-success-container"];
-      const idle = ["bg-light-surface-container", "text-light-on-surface-variant"];
-      const err = ["bg-light-error-container", "text-light-on-error-container"];
-      badge.classList.remove(...live, ...idle, ...err);
-      badge.classList.add(...(state === "live" ? live : state === "error" ? err : idle));
-      dot.classList.remove("bg-success", "bg-light-outline", "bg-light-error");
-      dot.classList.add(state === "live" ? "bg-success" : state === "error" ? "bg-light-error" : "bg-light-outline");
-    };
-    const note = (msg) => {
-      const n = $("#voice-note");
-      n.textContent = msg || "";
-      n.hidden = !msg;
-      n.classList.toggle("hidden", !msg);
-      const r = $("#voice-retry");
-      r.hidden = !msg; r.classList.toggle("hidden", !msg);
-    };
-    const bar = (i, px) => { bars[i].style.height = px + "px"; };
-
-    const start = async () => {
-      if (active) return;
-      const my = ++token;
-      note("");
-      status("idle", "Menghubungkan…");
-      if (!hasMedia()) {
-        status("error", "Mikrofon tidak tersedia");
-        note("Browser ini tidak mendukung akses mikrofon. Buka halaman lewat HTTPS atau localhost.");
-        return;
-      }
-      let s;
-      try {
-        s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
-      } catch (e) {
-        if (my !== token) return;
-        status("error", "Izin mikrofon ditolak");
-        note("Izinkan akses mikrofon di pengaturan browser, lalu tekan Coba lagi.");
-        return;
-      }
-      if (my !== token) { stopStream(s); return; } // pengguna sudah pindah tab
-      stream = s; active = true; secs = 0;
-      $("#voice-timer").textContent = fmt(0);
-      status("live", "Voice Call Terhubung • Audio HD");
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (AC) {
-        ctx = new AC();
-        const an = ctx.createAnalyser();
-        an.fftSize = 64;
-        ctx.createMediaStreamSource(stream).connect(an);
-        const data = new Uint8Array(an.frequencyBinCount);
-        const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-        const loop = () => {
-          an.getByteFrequencyData(data);
-          bars.forEach((_, i) => {
-            const v = data[i * 2] / 255;
-            bar(i, calm ? baseH[i] : Math.max(6, 6 + v * 34));
-          });
-          raf = requestAnimationFrame(loop);
-        };
-        loop();
-      }
-      timerId = setInterval(() => { secs++; $("#voice-timer").textContent = fmt(secs); }, 1000);
-    };
-    const stop = () => {
-      token++;
-      if (active) {
-        active = false;
-        cancelAnimationFrame(raf);
-        clearInterval(timerId);
-        stopStream(stream);
-        if (ctx) ctx.close();
-        stream = ctx = null;
-      }
-      bars.forEach((_, i) => bar(i, baseH[i]));
-      resetToggles(panel);
-      note("");
-    };
-    const setMuted = (m) => stream && stream.getAudioTracks().forEach((t) => (t.enabled = !m));
-    $("#voice-retry").addEventListener("click", start);
-    return { start, stop, setMuted };
-  })();
-
-  /* ---------- Video Call ---------- */
-  const video = (() => {
-    const panel = $("#panel-video");
-    const vid = $("#video-self"), pipImg = $("#video-pip-img");
-    let stream, timerId, secs = 0, active = false, token = 0;
-
-    const status = (state, text) => {
-      $("#video-status").textContent = text;
-      const dot = $("#video-dot");
-      dot.classList.remove("bg-success", "bg-light-outline", "bg-light-error");
-      dot.classList.add(state === "live" ? "bg-success" : state === "error" ? "bg-light-error" : "bg-light-outline");
-    };
-    const showCam = (on) => {
-      vid.classList.toggle("hidden", !on);
-      pipImg.classList.toggle("hidden", on);
-    };
-    const start = async () => {
-      if (active) return;
-      const my = ++token;
-      status("idle", "Menghubungkan…");
-      $("#video-timer").textContent = "00:00";
-      if (!hasMedia()) {
-        status("error", "Kamera tidak tersedia");
-        toast("Browser ini tidak mendukung kamera. Buka halaman lewat HTTPS atau localhost.");
-        return;
-      }
-      let s;
-      try {
-        s = await navigator.mediaDevices.getUserMedia({ audio: true, video: { facingMode: "user" } });
-      } catch (e) {
-        if (my !== token) return;
-        status("error", "Izin kamera ditolak");
-        toast("Izinkan akses kamera dan mikrofon di pengaturan browser, lalu buka tab Video Call lagi.");
-        return;
-      }
-      if (my !== token) { stopStream(s); return; }
-      stream = s; active = true; secs = 0;
-      vid.srcObject = stream;
-      showCam(true);
-      status("live", "Live Clinic HD •");
-      timerId = setInterval(() => { secs++; $("#video-timer").textContent = fmt(secs); }, 1000);
-    };
-    const stop = () => {
-      token++;
-      if (active) {
-        active = false;
-        clearInterval(timerId);
-        stopStream(stream);
-        stream = null;
-        vid.srcObject = null;
-      }
-      showCam(false);
-      resetToggles(panel);
-    };
-    const setMuted = (m) => stream && stream.getAudioTracks().forEach((t) => (t.enabled = !m));
-    const setCam = (off) => { if (stream) stream.getVideoTracks().forEach((t) => (t.enabled = !off)); showCam(!!stream && !off); };
-    return { start, stop, setMuted, setCam };
-  })();
-
-  /* ---------- Tab Chat / Voice / Video ---------- */
-  const modeTabs = $$("[data-mode]");
-  const TAB_ON = ["bg-light-primary", "text-light-on-primary"];
-  const TAB_OFF = ["text-light-on-surface-variant", "hover:text-light-on-surface"];
-  const switchMode = (mode) => {
-    modeTabs.forEach((t) => {
-      const on = t.dataset.mode === mode;
-      t.setAttribute("aria-selected", String(on));
-      if (on) swap(t, TAB_ON, TAB_OFF); else swap(t, TAB_OFF, TAB_ON);
-    });
-    ["chat", "voice", "video"].forEach((m) => {
-      const p = $("#panel-" + m), on = m === mode;
-      p.hidden = !on;
-      p.classList.toggle("hidden", !on);
-      p.classList.toggle("flex", on);
-    });
-    if (mode !== "voice") voice.stop();
-    if (mode !== "video") video.stop();
-    if (mode === "voice") voice.start();
-    if (mode === "video") video.start();
-  };
-  modeTabs.forEach((t) => t.addEventListener("click", () => switchMode(t.dataset.mode)));
-  $$("[data-go]").forEach((b) => b.addEventListener("click", () => switchMode(b.dataset.go)));
-
-  $$("#panel-voice [data-toggle]").forEach((b) => b.addEventListener("click", () => {
-    const off = b.getAttribute("aria-pressed") !== "true";
-    paintToggle(b, off);
-    if (b.dataset.toggle === "mic") voice.setMuted(off);
+  const toggleState = { mic: false, speaker: false, cam: false };
+  $$("[data-toggle]").forEach((b) => b.addEventListener("click", () => {
+    const k = b.dataset.toggle;
+    toggleState[k] = !toggleState[k];
+    $$(`[data-toggle="${k}"]`).forEach((x) => paintToggle(x, toggleState[k]));
+    applyToggles();
   }));
-  $$("#panel-video [data-toggle]").forEach((b) => b.addEventListener("click", () => {
-    const off = b.getAttribute("aria-pressed") !== "true";
-    paintToggle(b, off);
-    if (b.dataset.toggle === "mic") video.setMuted(off);
-    if (b.dataset.toggle === "cam") video.setCam(off);
-  }));
+  const resetToggles = () => { Object.keys(toggleState).forEach((k) => (toggleState[k] = false)); $$("[data-toggle]").forEach((b) => paintToggle(b, false)); };
 
-  /* ---------- Chat ---------- */
-  const box = $("#chat-messages"), input = $("#chat-input");
-  const nowLabel = () => new Date().toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }).replace(".", ":");
-  const outgoing = (build) => {
-    const wrap = document.createElement("div");
-    wrap.className = "flex items-end gap-2.5 max-w-[82%] self-end";
-    const bubble = document.createElement("div");
-    bubble.className = "bg-light-primary text-light-on-primary rounded-[16px] rounded-br-[6px] p-3.5 flex flex-col gap-2";
-    build(bubble);
-    const t = document.createElement("span");
-    t.className = "font-hub-body text-hub-body-sm text-light-primary-container tabular-nums self-end";
-    t.textContent = nowLabel() + " • Terkirim";
-    bubble.appendChild(t);
-    wrap.appendChild(bubble);
-    box.appendChild(wrap);
-    box.scrollTop = box.scrollHeight;
+  /* ---------- Panggilan (WebRTC + signaling lewat server) ---------- */
+  const remoteAudio = $("#remote-audio"), remoteVideo = $("#video-remote"), selfVideo = $("#video-self");
+  const bars = $$("#voice-bars span");
+  const baseH = bars.map((b) => Number((b.className.match(/\bh-(\d+)\b/) || [0, 4])[1]) * 4);
+  let call = null;        // { id, type, role: 'caller'|'callee', status }
+  let pc = null, local = null, remote = null, pendingOffer = null, pendingCand = [];
+  let connectedAt = 0, timerId = null, audioCtx = null, raf = 0, ending = false;
+  let lastSignalId = 0, starting = false;
+
+  const setStatus = (state, text) => {
+    const colors = { live: ["bg-success-container", "text-on-success-container"], idle: ["bg-light-surface-container", "text-light-on-surface-variant"], error: ["bg-light-error-container", "text-light-on-error-container"] };
+    const badge = $("#voice-badge"), dot = $("#voice-dot"), vdot = $("#video-dot");
+    $("#voice-badge-text").textContent = text;
+    $("#video-status").textContent = text;
+    Object.values(colors).forEach((c) => badge.classList.remove(...c));
+    badge.classList.add(...colors[state]);
+    [dot, vdot].forEach((d) => { d.classList.remove("bg-success", "bg-light-outline", "bg-light-error"); d.classList.add(state === "live" ? "bg-success" : state === "error" ? "bg-light-error" : "bg-light-outline"); });
   };
-  $("#chat-form").addEventListener("submit", (e) => {
-    e.preventDefault();
-    const text = input.value.trim();
-    if (!text) return;
-    outgoing((b) => { const p = document.createElement("p"); p.className = "font-hub-body text-hub-body-md text-pretty"; p.textContent = text; b.appendChild(p); });
-    input.value = "";
-  });
-  $$("[data-fill]").forEach((b) => b.addEventListener("click", () => { input.value = b.dataset.fill; input.focus(); }));
-
-  /* Lampiran foto (tombol klip & tombol bagikan di video call) */
-  const fileInput = $("#attach-input");
-  $$("[data-attach]").forEach((b) => b.addEventListener("click", () => fileInput.click()));
-  fileInput.addEventListener("change", () => {
-    const f = fileInput.files && fileInput.files[0];
-    if (!f) return;
-    if (!f.type.startsWith("image/")) { toast("Hanya foto yang dapat dilampirkan."); fileInput.value = ""; return; }
-    const url = URL.createObjectURL(f);
-    outgoing((b) => {
-      const im = document.createElement("img");
-      im.src = url; im.alt = "Foto gejala yang dikirim";
-      im.className = "w-60 h-36 object-cover rounded-[12px]";
-      b.appendChild(im);
-    });
-    toast("Foto gejala terkirim ke chat.");
-    fileInput.value = "";
-  });
-
-  /* ---------- Pencarian sesi ---------- */
-  const threads = $$("[data-thread]");
-  $("#thread-search").addEventListener("input", (e) => {
-    const q = e.target.value.trim().toLowerCase();
-    let shown = 0;
-    threads.forEach((t) => {
-      const match = !q || t.textContent.toLowerCase().includes(q);
-      t.hidden = !match;
-      t.classList.toggle("hidden", !match);
-      t.classList.toggle("flex", match);
-      if (match) shown++;
-    });
-    const empty = $("#thread-empty");
-    empty.hidden = shown > 0;
-    empty.classList.toggle("hidden", shown > 0);
-  });
-
-  /* ---------- Peran: Pemilik Hewan / Dokter Hewan ---------- */
-  const ROLES = {
-    owner: {
-      title: "Sesi Konsultasi", subtitle: "3 dokter aktif melayani",
-      names: ["Drh. Sarah Amanda", "Drh. Kevin Prasetyo", "Drh. Nurul Aulia"],
-      partner: "Drh. Sarah Amanda", video: "Drh. Sarah Amanda",
-      meta: "Spesialis Kucing & Penyakit Dalam • Sesi Aktif (Boni)", avatar: IMG.sarah, badge: true,
-    },
-    vet: {
-      title: "Antrean Pasien", subtitle: "3 pemilik hewan menunggu",
-      names: ["Annisa Rahmawati", "Dimas Wicaksono", "Clara Stephanie"],
-      partner: "Annisa Rahmawati", video: "Annisa Rahmawati (Pemilik Boni)",
-      meta: "Pemilik Boni (Kucing Domestik, 2 thn) • Konsultasi Aktif", avatar: IMG.boni, badge: false,
-    },
+  const refreshButtons = () => {
+    const busy = !!call;
+    show($("#voice-start"), !busy, "inline-flex");
+    show($("#video-start"), !busy, "inline-flex");
+    show($("#voice-end"), busy && call.type === "voice");
+    show($("#video-end"), busy && call.type === "video", "inline-flex");
   };
-  const ownerPanel = $("#sidebar-owner-panel"), vetPanel = $("#sidebar-vet-panel");
-  const showPanel = (p, on) => { p.hidden = !on; p.classList.toggle("hidden", !on); p.classList.toggle("flex", on); };
-  const ROLE_ON = ["bg-light-surface-container-lowest", "text-light-primary", "shadow-sm"];
-  const ROLE_OFF = ["text-light-on-surface-variant", "hover:text-light-on-surface"];
-  const setRole = (role) => {
-    const r = ROLES[role];
-    $$("[data-role]").forEach((t) => {
-      const on = t.dataset.role === role;
-      t.setAttribute("aria-selected", String(on));
-      if (on) swap(t, ROLE_ON, ROLE_OFF); else swap(t, ROLE_OFF, ROLE_ON);
-    });
-    showPanel(ownerPanel, role === "owner");
-    showPanel(vetPanel, role === "vet");
-    $("#active-partner-name").textContent = r.partner;
-    $("#active-partner-meta").textContent = r.meta;
-    $("#active-partner-avatar").src = r.avatar;
-    $("#voice-avatar").src = r.avatar;
-    $("#video-main").src = role === "owner" ? IMG.sarah : IMG.boni;
-    $("#voice-partner-name").textContent = r.partner;
-    $("#video-partner-name").textContent = r.video;
-    $("#active-partner-badge-wrap").classList.toggle("hidden", !r.badge);
-    $("#sidebar-list-title").textContent = r.title;
-    $("#sidebar-list-subtitle").textContent = r.subtitle;
-    r.names.forEach((n, i) => { $("#thread-" + (i + 1) + "-name").textContent = n; });
-    input.placeholder = "Tulis pesan untuk " + r.partner + "...";
+  const applyToggles = () => {
+    if (local) {
+      local.getAudioTracks().forEach((t) => (t.enabled = !toggleState.mic));
+      local.getVideoTracks().forEach((t) => (t.enabled = !toggleState.cam));
+      const camOn = local.getVideoTracks().length > 0 && !toggleState.cam;
+      show(selfVideo, camOn, "block");
+      show($("#video-self-off"), !camOn, "inline-block");
+    }
+    remoteAudio.muted = toggleState.speaker;
   };
-  $$("[data-role]").forEach((t) => t.addEventListener("click", () => setRole(t.dataset.role)));
+  const startTimer = () => {
+    connectedAt = Date.now();
+    clearInterval(timerId);
+    timerId = setInterval(() => { const s = Math.floor((Date.now() - connectedAt) / 1000); $("#voice-timer").textContent = fmt(s); $("#video-timer").textContent = fmt(s); }, 1000);
+  };
+  const startBars = () => {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC || !remote) return;
+    try {
+      audioCtx = new AC();
+      const an = audioCtx.createAnalyser(); an.fftSize = 64;
+      audioCtx.createMediaStreamSource(remote).connect(an);
+      const data = new Uint8Array(an.frequencyBinCount);
+      const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const loop = () => {
+        an.getByteFrequencyData(data);
+        bars.forEach((b, i) => { b.style.height = (calm ? baseH[i] : Math.max(6, 6 + (data[i * 2] / 255) * 34)) + "px"; });
+        raf = requestAnimationFrame(loop);
+      };
+      loop();
+    } catch (e) { /* abaikan */ }
+  };
+  const cleanup = () => {
+    cancelAnimationFrame(raf);
+    clearInterval(timerId);
+    if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
+    if (pc) { pc.onicecandidate = pc.ontrack = pc.onconnectionstatechange = null; pc.close(); pc = null; }
+    if (local) { local.getTracks().forEach((t) => t.stop()); local = null; }
+    remote = null; pendingOffer = null; pendingCand = [];
+    remoteAudio.srcObject = null; remoteVideo.srcObject = null; selfVideo.srcObject = null;
+    show(remoteVideo, false, "block"); show(selfVideo, false, "block"); show($("#video-self-off"), true, "inline-block");
+    show($("#video-placeholder"), true);
+    bars.forEach((b, i) => { b.style.height = baseH[i] + "px"; });
+    $("#voice-timer").textContent = "00:00"; $("#video-timer").textContent = "00:00";
+    call = null;
+    resetToggles();
+    refreshButtons();
+    show($("#incoming-call"), false);
+  };
 
-  /* ---------- Catatan klinis & resep ---------- */
-  const soap = $("#soap-notes");
-  try { const saved = localStorage.getItem("pawvibe-soap-notes"); if (saved) soap.value = saved; } catch (e) { /* abaikan */ }
-  $("#btn-save-soap").addEventListener("click", () => {
-    try { localStorage.setItem("pawvibe-soap-notes", soap.value); toast("Catatan klinis tersimpan di browser ini."); }
-    catch (e) { toast("Browser tidak mengizinkan penyimpanan lokal."); }
+  const postSignal = (type, payload) => api(cfg.urls.callBase + "/" + call.id + "/signal", { method: "POST", json: { type, payload } }).catch(() => {});
+  const createPc = () => {
+    pc = new RTCPeerConnection({ iceServers: cfg.ice });
+    local.getTracks().forEach((t) => pc.addTrack(t, local));
+    pc.onicecandidate = (e) => { if (e.candidate && call) postSignal("candidate", e.candidate.toJSON()); };
+    pc.ontrack = (e) => {
+      remote = e.streams[0] || new MediaStream([e.track]);
+      remoteAudio.srcObject = remote;
+      remoteAudio.play().catch(() => {});
+      if (call && call.type === "video") { remoteVideo.srcObject = remote; show(remoteVideo, true, "block"); show($("#video-placeholder"), false); remoteVideo.play().catch(() => {}); }
+    };
+    pc.onconnectionstatechange = () => {
+      if (!pc) return;
+      if (pc.connectionState === "connected") {
+        setStatus("live", call.type === "video" ? "Live Clinic HD •" : "Voice Call Terhubung • Audio HD");
+        startTimer(); startBars();
+      } else if (pc.connectionState === "failed") {
+        toast("Koneksi panggilan gagal. Coba lagi atau gunakan jaringan yang sama."); endCall(true);
+      }
+    };
+  };
+  const flushCandidates = async () => {
+    while (pendingCand.length && pc && pc.remoteDescription) { try { await pc.addIceCandidate(pendingCand.shift()); } catch (e) { /* abaikan */ } }
+  };
+  const getMedia = async (type) => {
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) throw new Error("Browser ini tidak mendukung mikrofon/kamera. Buka lewat HTTPS atau localhost.");
+    try { return await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: type === "video" ? { facingMode: "user" } : false }); }
+    catch (e) { throw new Error("Izin " + (type === "video" ? "kamera dan " : "") + "mikrofon ditolak. Izinkan di pengaturan browser lalu coba lagi."); }
+  };
+  const attachLocal = (type) => {
+    if (type === "video") { selfVideo.srcObject = local; }
+    applyToggles();
+  };
+
+  const startCall = async (type) => {
+    if (call) return toast("Masih ada panggilan yang berjalan.");
+    let stream;
+    try { stream = await getMedia(type); } catch (e) { return toast(e.message); }
+    let srv;
+    starting = true;
+    try { srv = await api(cfg.urls.calls, { method: "POST", json: { type } }); }
+    catch (e) { starting = false; stream.getTracks().forEach((t) => t.stop()); return toast(e.message); }
+    local = stream;
+    call = { id: srv.id, type, role: "caller", status: "ringing" };
+    starting = false;
+    switchMode(type);
+    attachLocal(type);
+    refreshButtons();
+    setStatus("idle", "Memanggil " + partner.name + "…");
+    createPc();
+    try {
+      const offer = await pc.createOffer();
+      await pc.setLocalDescription(offer);
+      await postSignal("offer", pc.localDescription.toJSON());
+    } catch (e) { toast("Gagal memulai panggilan."); endCall(true); }
+    schedulePoll(0);
+  };
+
+  const showIncoming = (c) => {
+    $("#incoming-avatar").textContent = initials(c.caller_name);
+    $("#incoming-title").textContent = c.caller_name + " memanggil Anda";
+    $("#incoming-sub").textContent = c.type === "video" ? "Video Call" : "Voice Call";
+    show($("#incoming-call"), true);
+  };
+  const acceptCall = async () => {
+    if (!call || call.role !== "callee") return;
+    show($("#incoming-call"), false);
+    try { local = await getMedia(call.type); } catch (e) { toast(e.message); return declineCall(); }
+    try { await api(cfg.urls.callBase + "/" + call.id + "/accept", { method: "POST" }); }
+    catch (e) { toast(e.message); return cleanup(); }
+    call.status = "active";
+    switchMode(call.type);
+    attachLocal(call.type);
+    refreshButtons();
+    setStatus("idle", "Menyambungkan…");
+    createPc();
+    if (pendingOffer) await applyOffer();
+  };
+  const applyOffer = async () => {
+    if (!pc || !pendingOffer) return;
+    const offer = pendingOffer; pendingOffer = null;
+    await pc.setRemoteDescription(offer);
+    await flushCandidates();
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    await postSignal("answer", pc.localDescription.toJSON());
+  };
+  const declineCall = async () => {
+    if (!call) return;
+    const id = call.id;
+    cleanup();
+    api(cfg.urls.callBase + "/" + id + "/decline", { method: "POST" }).catch(() => {});
+  };
+  const endCall = (notify) => {
+    if (!call || ending) return;
+    ending = true;
+    const id = call.id;
+    cleanup();
+    if (notify) api(cfg.urls.callBase + "/" + id + "/end", { method: "POST" }).catch(() => {}).finally(() => { ending = false; });
+    else ending = false;
+  };
+
+  const handleSignal = async (s) => {
+    if (!call || s.call_id !== call.id) return;
+    const p = s.payload;
+    try {
+      if (s.type === "offer") {
+        pendingOffer = p;
+        if (pc && call.role === "callee") await applyOffer();
+      } else if (s.type === "answer") {
+        if (pc && call.role === "caller" && !pc.remoteDescription) { await pc.setRemoteDescription(p); await flushCandidates(); }
+      } else if (s.type === "candidate") {
+        if (pc && pc.remoteDescription) await pc.addIceCandidate(p).catch(() => {}); else pendingCand.push(p);
+      }
+    } catch (e) { /* sinyal usang */ }
+  };
+
+  const handleCallState = (srv) => {
+    if (!srv) { if (call && !starting) { toast("Panggilan berakhir."); cleanup(); } return; }
+    if (!call) {
+      if (starting) return;
+      if (srv.status === "ringing" && srv.callee_id === me.id) {
+        call = { id: srv.id, type: srv.type, role: "callee", status: "ringing" };
+        refreshButtons();
+        showIncoming(srv);
+      } else if (srv.status === "ringing" || srv.status === "active") {
+        // sisa panggilan dari halaman yang di-refresh: bersihkan
+        api(cfg.urls.callBase + "/" + srv.id + "/end", { method: "POST" }).catch(() => {});
+      }
+      return;
+    }
+    if (srv.id !== call.id) return;
+    if (["ended", "declined", "missed"].includes(srv.status)) {
+      const msg = srv.status === "declined" ? "Panggilan ditolak." : srv.status === "missed" ? "Panggilan tidak dijawab." : "Panggilan berakhir.";
+      toast(msg); cleanup(); return;
+    }
+    if (srv.status === "active" && call.role === "caller" && call.status === "ringing") {
+      call.status = "active";
+      setStatus("idle", "Menyambungkan…");
+    }
+  };
+
+  $("#voice-start").addEventListener("click", () => startCall("voice"));
+  $("#video-start").addEventListener("click", () => startCall("video"));
+  $("#voice-end").addEventListener("click", () => endCall(true));
+  $("#video-end").addEventListener("click", () => endCall(true));
+  $("#incoming-accept").addEventListener("click", acceptCall);
+  $("#incoming-decline").addEventListener("click", declineCall);
+
+  /* ---------- Polling ---------- */
+  let pollTimer = null, polling = false;
+  const poll = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      const q = new URLSearchParams({ after: lastMsgId, signal: lastSignalId });
+      if (call) q.set("call", call.id);
+      const d = await api(cfg.urls.poll + "?" + q.toString());
+      d.messages.forEach(addMessage);
+      if (!isDokter && d.prescription !== undefined) setRx(d.prescription);
+      handleCallState(d.call);
+      for (const s of d.signals) { lastSignalId = Math.max(lastSignalId, s.id); await handleSignal(s); }
+    } catch (e) {
+      if (e.status === 401 || e.status === 419) { toast("Sesi login berakhir. Memuat ulang…"); setTimeout(() => location.reload(), 1500); return; }
+    } finally { polling = false; }
+    schedulePoll(call ? 700 : 1500);
+  };
+  const schedulePoll = (ms) => { clearTimeout(pollTimer); pollTimer = setTimeout(poll, ms); };
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) schedulePoll(0); });
+  window.addEventListener("pagehide", () => {
+    if (call) api(cfg.urls.callBase + "/" + call.id + (call.role === "callee" && call.status === "ringing" ? "/decline" : "/end"), { method: "POST", keepalive: true }).catch(() => {});
   });
-  $("#btn-send-rx").addEventListener("click", () => toast("Resep ditandai terkirim. Integrasi apotek belum terhubung."));
-  $("#btn-redeem").addEventListener("click", () => toast("Permintaan tebus obat dicatat. Integrasi apotek belum terhubung."));
 
-  window.addEventListener("pagehide", () => { voice.stop(); video.stop(); });
+  refreshButtons();
   switchMode("chat");
+  schedulePoll(0);
 })();

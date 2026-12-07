@@ -27,6 +27,19 @@
 <!-- Trailing Actions -->
 <div class="flex items-center gap-3 lg:gap-4">
 <!-- Trailing Secondary / Account -->
+@auth
+<span class="hidden xl:inline font-label-md text-label-md text-on-surface-variant">{{ auth()->user()->name }}</span>
+<span class="hidden md:inline px-2 py-0.5 rounded-full bg-surface-container text-primary font-label-sm text-label-sm">{{ auth()->user()->roleLabel() }}</span>
+@if (auth()->user()->isAdmin())
+<a class="font-label-md text-label-md font-medium text-on-surface-variant hover:text-primary transition-colors" href="{{ route('admin.index') }}">Admin</a>
+@endif
+<form method="POST" action="{{ route('logout') }}">
+@csrf
+<button class="font-label-md text-label-md font-medium text-on-surface-variant hover:text-primary transition-colors" type="submit">Keluar</button>
+</form>
+@else
+<a class="font-label-md text-label-md font-medium text-on-surface-variant hover:text-primary transition-colors" href="{{ route('login') }}">Masuk</a>
+@endauth
 <button aria-label="Akun Pemilik Hewan" aria-haspopup="dialog" class="w-10 h-10 rounded-full border border-outline-variant/30 flex items-center justify-center text-on-surface-variant hover:text-primary hover:border-primary transition-colors active:scale-[0.98]" data-open-account type="button">
 <span class="material-symbols-outlined" data-icon="account_circle">account_circle</span>
 </button>

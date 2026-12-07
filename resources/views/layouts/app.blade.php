@@ -20,6 +20,9 @@
 </head>
 <body data-appointment-url="{{ route('appointments.store') }}" class="bg-background text-on-surface antialiased selection:bg-primary-fixed selection:text-primary min-h-screen flex flex-col">
 @include('partials.header')
+@if (session('status') && request()->routeIs('home'))
+<p class="bg-primary-fixed/50 px-6 py-2 text-center font-body-sm text-body-sm text-primary" role="status">{{ session('status') }}</p>
+@endif
 @yield('content')
 @include('partials.footer')
 @include('partials.account-dialog')

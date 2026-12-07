@@ -1,34 +1,38 @@
-# PawVibe versi Laravel
+# PawVibe Laravel — login 3 peran, chat, voice call, video call
 
-Folder ini adalah *overlay*: salin ke atas proyek Laravel baru (Laravel 11 atau 12).
+Folder ini adalah *overlay*: salin ke atas proyek Laravel 11/12 (timpa berkas yang sama).
 
 ```bash
+# sekali saja, bila proyek belum ada
 composer create-project laravel/laravel pawvibe
-# salin seluruh isi folder ini ke dalam folder pawvibe (pilih "timpa/replace" jika ditanya)
+
+# salin isi folder ini ke dalam pawvibe (replace)
 cd pawvibe
-php artisan migrate --seed
-php artisan serve
+php artisan migrate --seed          # buat tabel baru + akun contoh
+PHP_CLI_SERVER_WORKERS=4 php artisan serve
 ```
+`PHP_CLI_SERVER_WORKERS=4` membuat server bawaan PHP melayani beberapa permintaan sekaligus (chat memakai polling tiap ~1,5 detik). Di Windows PowerShell: `$env:PHP_CLI_SERVER_WORKERS=4; php artisan serve`.
 
-Buka http://127.0.0.1:8000 (beranda) dan http://127.0.0.1:8000/chat (Telekonsultasi).
-Mikrofon dan kamera hanya berfungsi di `localhost` atau HTTPS.
-
-## Struktur
-| Berkas | Fungsi |
+## Akun contoh (kata sandi: `password`) — ganti sebelum dipakai sungguhan
+| Peran | Email |
 |---|---|
-| `routes/web.php` | Rute `/` (home), `/chat`, `POST /appointments` |
-| `app/Http/Controllers/PageController.php` | Menampilkan halaman |
-| `app/Http/Controllers/AppointmentController.php` | Validasi & simpan permintaan jadwal ke database |
-| `app/Models/*` | Model Owner, PetType, Veterinarian, ConsultationTopic, Appointment |
-| `database/migrations/...create_pawvibe_tables.php` | Tabel setara `docs/database.sql` |
-| `database/seeders/DatabaseSeeder.php` | Data awal jenis hewan, topik, dokter |
-| `resources/views/layouts/app.blade.php` | Kerangka halaman |
-| `resources/views/partials/*` | Header, footer, dialog profil (dipakai semua halaman) |
-| `resources/views/home.blade.php` | Beranda |
-| `resources/views/chat.blade.php` | Chat, Voice Call, Video Call |
-| `public/assets/{css,js}` | CSS dan JavaScript |
+| Admin | admin@pawvibe.test |
+| Dokter Hewan | sarah@pawvibe.test, kevin@pawvibe.test, nurul@pawvibe.test |
+| Pemilik Hewan | user@pawvibe.test |
 
-## Catatan
-- Tampilan sama dengan versi HTML (memakai Tailwind CDN dan token desain yang sama).
-- Form jadwal konsultasi di beranda sekarang tersimpan ke database (tabel `appointments`). Jika server gagal dihubungi, data disimpan di browser seperti sebelumnya.
-- Voice/Video Call memakai mikrofon dan kamera perangkat saja. Sambungan nyata ke dokter butuh WebRTC dengan server signaling.
+Untuk mencoba panggilan, login sebagai dokter di satu browser dan sebagai pemilik hewan di browser lain (atau jendela incognito).
+
+## Peran
+- **Pemilik Hewan (`user`)**: daftar sendiri di `/register`, memilih dokter, chat, voice/video call, melihat resep.
+- **Dokter Hewan (`dokter`)**: dibuat admin; menerima pasien, chat, voice/video call, catatan SOAP, mengirim resep.
+- **Admin (`admin`)**: `/admin` — tambah akun, ubah peran, ubah status janji temu.
+
+## Cara kerja chat & panggilan
+- Pesan dan status panggilan disimpan di database dan diambil browser lewat polling (tanpa server WebSocket).
+- Voice/video memakai WebRTC: audio dan video mengalir langsung antar browser. Server hanya meneruskan sinyal (offer/answer/ICE) lewat tabel `call_signals`.
+- Memakai server STUN publik Google. Pada jaringan yang ketat (NAT simetris, jaringan kantor/kampus) sebagian panggilan bisa gagal tersambung; solusinya menambah server TURN di `ice` pada `ChatController::render()`.
+- Mikrofon/kamera hanya berfungsi di `localhost` atau HTTPS.
+
+## Berkas utama
+`routes/web.php`, `app/Http/Controllers/{Auth,Chat,Call,Admin,Appointment,Page}Controller.php`, `app/Http/Middleware/EnsureRole.php`, `app/Models/*`, `database/migrations/2024_02_01_*`, `database/seeders/DatabaseSeeder.php`, `resources/views/{chat,admin,home}.blade.php`, `resources/views/auth/*`, `public/assets/js/chat.js`.
+Foto yang dikirim lewat chat disimpan di `public/uploads/chat`.
