@@ -1,21 +1,40 @@
-# PawVibe Laravel — login 3 peran, chat, voice call, video call
+# PawVibe — Web Telehealth Hewan
 
-Folder ini adalah *overlay*: salin ke atas proyek Laravel 13 (timpa berkas yang sama).
+Aplikasi web konsultasi dokter hewan berbasis **Laravel 13** (PHP 8.3+): login 3 peran, chat dengan foto, panggilan suara dan video (WebRTC), catatan SOAP, resep digital, dan janji temu.
+Fokus tugas besar Sistem Multimedia (Kelompok 1): **kompresi dan enkripsi** media konsultasi (foto, chat, suara, video).
+
+## Fitur utama
+- Login 3 peran: pemilik hewan, dokter hewan, admin.
+- Chat internal dengan kirim foto (foto dikompresi dan dienkripsi).
+- Voice call dan video call langsung antar browser (WebRTC).
+- Catatan SOAP dan resep digital oleh dokter.
+- Panel **Statistik Panggilan** (latency/RTT, jitter, packet loss, throughput, fps) selama panggilan, bisa disalin untuk bahan uji.
+
+## Kebutuhan
+- PHP 8.3 atau lebih baru dengan ekstensi `gd`, `exif`, `pdo_sqlite`, `mbstring`, `openssl`, `fileinfo`
+- Composer
+- Browser modern (Chrome atau Edge). Mikrofon dan kamera hanya berfungsi di `localhost` atau HTTPS.
+
+## Cara menjalankan
+Repositori ini adalah proyek Laravel lengkap (bukan overlay).
 
 ```bash
-# sekali saja, bila proyek belum ada
-composer create-project laravel/laravel pawvibe
-
-# salin isi folder ini ke dalam pawvibe (replace)
+git clone https://github.com/RIKK1403/pawvibe.git
 cd pawvibe
-php artisan migrate --seed          # buat tabel baru + akun contoh
+composer install
+cp .env.example .env            # Windows: copy .env.example .env
+php artisan key:generate
+php artisan migrate --seed      # buat tabel + akun contoh
 PHP_CLI_SERVER_WORKERS=4 php artisan serve
 ```
+Lalu buka `http://localhost:8000`.
+
 `PHP_CLI_SERVER_WORKERS=4` membuat server bawaan PHP melayani beberapa permintaan sekaligus (chat memakai polling tiap ~1,5 detik). Di Windows PowerShell: `$env:PHP_CLI_SERVER_WORKERS=4; php artisan serve`.
 
-Di Laragon: letakkan proyek di `C:\laragon\www\pawvibe`, klik **Start All**, lalu buka `https://pawvibe.test`. SSL sudah dikonfigurasi lewat vhost sendiri, jadi tidak perlu mengaktifkan menu **Apache > SSL** lagi (biarkan seperti sekarang agar tidak ada vhost 443 ganda). `public/.htaccess` otomatis mengalihkan HTTP ke HTTPS, kecuali `localhost`/`127.0.0.1` (agar `php artisan serve` tetap bisa dipakai).
+### Dengan Laragon (HTTPS lokal)
+Letakkan proyek di `C:\laragon\www\pawvibe`, klik **Start All**, lalu buka `https://pawvibe.test`. SSL dikonfigurasi lewat vhost sendiri, jadi tidak perlu mengaktifkan menu **Apache > SSL** lagi (agar tidak ada vhost 443 ganda). `public/.htaccess` mengalihkan HTTP ke HTTPS, kecuali `localhost`/`127.0.0.1` (agar `php artisan serve` tetap bisa dipakai).
 
-Sertifikat SSL lokal yang dipakai: `C:\laragon\etc\ssl\pawvibe.test.crt` dan `.key` (self-signed). Browser akan menampilkan peringatan sertifikat sekali; pilih **Advanced > Proceed to pawvibe.test**. Vhost HTTPS-nya ada di `C:\laragon\etc\apache2\sites-enabled\pawvibe-ssl.conf`, dan `APP_URL` di `.env` sudah diarahkan ke `https://pawvibe.test`.
+Sertifikat lokal bersifat self-signed (`C:\laragon\etc\ssl\pawvibe.test.crt` dan `.key`). Browser akan menampilkan peringatan sekali; pilih **Advanced > Proceed to pawvibe.test**. Pastikan `APP_URL=https://pawvibe.test` di `.env`.
 
 ## Akun contoh (kata sandi: `password`) — ganti sebelum dipakai sungguhan
 | Peran | Email |
@@ -24,28 +43,23 @@ Sertifikat SSL lokal yang dipakai: `C:\laragon\etc\ssl\pawvibe.test.crt` dan `.k
 | Dokter Hewan | sarah@pawvibe.test, kevin@pawvibe.test, nurul@pawvibe.test |
 | Pemilik Hewan | user@pawvibe.test |
 
-Untuk mencoba panggilan, login sebagai dokter di satu browser dan sebagai pemilik hewan di browser lain (atau jendela incognito).
+Untuk mencoba panggilan, login sebagai dokter di satu browser dan sebagai pemilik hewan di browser lain (atau jendela incognito), lalu buka percakapan yang sama.
 
 ## Peran
 - **Pemilik Hewan (`user`)**: daftar sendiri di `/register`, memilih dokter, chat, voice/video call, melihat resep.
 - **Dokter Hewan (`dokter`)**: dibuat admin; menerima pasien, chat, voice/video call, catatan SOAP, mengirim resep.
 - **Admin (`admin`)**: `/admin` — tambah akun, ubah peran, ubah status janji temu.
 
-## Cara kerja chat & panggilan
+## Cara kerja chat dan panggilan
 - Pesan dan status panggilan disimpan di database dan diambil browser lewat polling (tanpa server WebSocket).
-- Voice/video memakai WebRTC: audio dan video mengalir langsung antar browser. Server hanya meneruskan sinyal (offer/answer/ICE) lewat tabel `call_signals`.
-- Memakai server STUN publik Google. Pada jaringan yang ketat (NAT simetris, jaringan kantor/kampus) sebagian panggilan bisa gagal tersambung; solusinya menambah server TURN di `ice` pada `ChatController::render()`.
-- Mikrofon/kamera hanya berfungsi di `localhost` atau HTTPS.
+- Voice/video memakai WebRTC: audio dan video mengalir langsung antar browser (peer-to-peer). Server hanya meneruskan sinyal (offer/answer/ICE) lewat tabel `call_signals`.
+- Memakai server STUN publik Google. Belum ada server TURN, sehingga pada jaringan yang ketat (NAT simetris, jaringan kantor/kampus) sebagian panggilan bisa gagal tersambung. Solusinya menambah server TURN di `ice` pada `ChatController::render()`.
+- Kompresi dan enkripsi suara/video adalah bawaan WebRTC (codec dan DTLS-SRTP), bukan implementasi sendiri.
 
-## Keamanan data
-- **Enkripsi at-rest**: kolom `messages.body`, `conversations.soap_notes`, `conversations.prescription`, dan `call_signals.payload` memakai cast `encrypted`/`encrypted:array` Laravel (AES-256-CBC dengan `APP_KEY`).
-- **Foto chat**: dikompres lalu dienkripsi, disimpan di `storage/app/private/chat` (bukan `public/`). Hanya peserta percakapan yang bisa mengambilnya lewat route `GET /chat/{conversation}/messages/{message}/image`.
-- **Session**: `SESSION_ENCRYPT=true`, jadi isi session di database juga terenkripsi. Saat pertama kali diaktifkan, semua sesi lama tidak valid dan pengguna perlu login ulang.
-- **Password**: hash bcrypt (`BCRYPT_ROUNDS=12`), bukan enkripsi dua arah.
-- **Transport**: gunakan HTTPS. `.htaccess` mengalihkan `pawvibe.test` ke HTTPS; `php artisan serve` di `localhost` tetap HTTP tetapi tetap dianggap secure context oleh browser.
-- **Penting**: jangan mengganti `APP_KEY` setelah ada data. Data terenkripsi tidak bisa dibaca tanpa kunci lama. Backup `APP_KEY` dan database secara terpisah.
-- Untuk produksi: set `APP_ENV=production`, `APP_DEBUG=false`, gunakan sertifikat TLS tepercaya, dan simpan `APP_KEY` di secret manager.
+## Statistik panggilan
+Saat panggilan tersambung, panel **Statistik Panggilan** muncul di pojok kiri bawah dan diperbarui tiap detik dari `RTCPeerConnection.getStats()`. Setelah panggilan berakhir, ringkasan tetap tampil; klik **Salin** untuk mengambil teksnya.
 
-## Berkas utama
-`routes/web.php`, `app/Http/Controllers/{Auth,Chat,Call,Admin,Appointment,Page}Controller.php`, `app/Http/Middleware/EnsureRole.php`, `app/Models/*`, `app/Support/{ImageCompressor,ChatImageStore}.php`, `database/migrations/*`, `database/seeders/DatabaseSeeder.php`, `resources/views/{chat,admin,home}.blade.php`, `resources/views/auth/*`, `public/assets/js/chat.js`.
-Foto chat sekarang disimpan terenkripsi di `storage/app/private/chat`; foto lama di `public/uploads/chat` masih bisa dibaca lewat route yang sama untuk kompatibilitas.
+## Kompresi foto
+Foto dikompresi dua lapis sebelum disimpan:
+1. **Browser** (`public/assets/js/chat.js`): Canvas, sisi terpanjang maks. 1600 px, JPEG kualitas 0,8; foto ≤ 300 KB dilewati; input maks. 30 MB. EXIF (termasuk lokasi GPS) ikut terbuang.
+2. **Server**
