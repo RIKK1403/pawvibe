@@ -3,7 +3,7 @@
 @section('title', 'Telekonsultasi - Chat, Voice &amp; Video Call | PawVibe PetCare &amp; Telehealth')
 
 @push('styles')
-<link rel="stylesheet" href="{{ asset('assets/css/chat.css') }}"/>
+<link rel="stylesheet" href="{{ asset('assets/css/chat.css') }}?v={{ filemtime(public_path('assets/css/chat.css')) }}"/>
 @endpush
 
 @section('content')
@@ -310,5 +310,5 @@
 
 @push('scripts')
 <script>window.PAWVIBE = @json($config, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT);</script>
-<script src="{{ asset('assets/js/chat.js') }}"></script>
+<script src="{{ asset('assets/js/chat.js') }}?v={{ filemtime(public_path('assets/js/chat.js')) }}"></script>
 @endpush

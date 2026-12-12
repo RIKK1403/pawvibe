@@ -46,6 +46,14 @@
     });
   }
 
+  /* Menu akun di navbar: tutup saat klik di luar, tekan Escape, atau memilih item */
+  const accountMenu = document.querySelector(".account-menu");
+  if (accountMenu) {
+    document.addEventListener("click", (e) => { if (accountMenu.open && !accountMenu.contains(e.target)) accountMenu.open = false; });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape" && accountMenu.open) { accountMenu.open = false; accountMenu.querySelector("summary").focus(); } });
+    accountMenu.querySelectorAll("a, button").forEach((el) => el.addEventListener("click", () => { accountMenu.open = false; }));
+  }
+
   /* Profil pemilik hewan (ada di semua halaman) */
   const accountDialog = document.querySelector("#account-dialog");
   const profileForm = document.querySelector("#profile-form");

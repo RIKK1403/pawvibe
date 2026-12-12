@@ -27,3 +27,9 @@
     @media (prefers-reduced-motion: reduce) {
       dialog[open] { animation: none; }
     }
+
+    /* Navbar: ikon tidak menampilkan teks ligatur sebelum font termuat, scrollbar nav disembunyikan */
+    .material-symbols-outlined { width: 1em; overflow: hidden; white-space: nowrap; }
+    .nav-scroll { scrollbar-width: none; }
+    .nav-scroll::-webkit-scrollbar { display: none; }
+    .account-menu > summary::-webkit-details-marker { display: none; }
