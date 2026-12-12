@@ -366,6 +366,7 @@
     } catch (e) { /* abaikan */ }
   };
   const cleanup = () => {
+    stopStats(true);
     cancelAnimationFrame(raf);
     clearInterval(timerId);
     if (audioCtx) { audioCtx.close().catch(() => {}); audioCtx = null; }
@@ -383,6 +384,111 @@
     show($("#incoming-call"), false);
   };
 
+  /* ---------- Statistik kualitas panggilan (latency, packet loss, throughput) ---------- */
+  // Dibaca dari RTCPeerConnection.getStats() tiap detik selama panggilan terhubung.
+  // Saat panggilan diakhiri, ringkasan tetap tampil dan bisa disalin untuk laporan uji.
+  const stats = { timer: null, prev: null, samples: [], type: "", start: 0, el: null, body: null, route: "-" };
+  const statsPanel = () => {
+    if (stats.el) return stats.el;
+    const el = document.createElement("div");
+    el.id = "call-stats";
+    el.setAttribute("aria-live", "polite");
+    el.style.cssText = "position:fixed;left:16px;bottom:16px;z-index:60;width:300px;max-width:calc(100vw - 32px);background:#0f1f1a;color:#e8f3ee;border-radius:12px;box-shadow:0 8px 24px rgba(0,0,0,.25);font:12px/1.5 ui-monospace,Consolas,monospace;display:none";
+    el.innerHTML =
+      '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;border-bottom:1px solid rgba(255,255,255,.1)">' +
+      '<strong style="font-family:inherit">Statistik Panggilan</strong>' +
+      '<span><button type="button" data-stats-copy style="background:#2e6b57;color:#fff;border:0;border-radius:6px;padding:2px 8px;cursor:pointer;margin-right:4px">Salin</button>' +
+      '<button type="button" data-stats-close aria-label="Tutup statistik" style="background:transparent;color:#e8f3ee;border:0;cursor:pointer;font-size:14px">×</button></span></div>' +
+      '<pre data-stats-body style="margin:0;padding:8px 12px;white-space:pre-wrap;font:inherit"></pre>';
+    document.body.appendChild(el);
+    stats.el = el;
+    stats.body = el.querySelector("[data-stats-body]");
+    el.querySelector("[data-stats-close]").addEventListener("click", () => { el.style.display = "none"; });
+    el.querySelector("[data-stats-copy]").addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(stats.body.textContent); toast("Statistik disalin."); }
+      catch (e) { toast("Gagal menyalin. Pilih teksnya lalu salin manual."); }
+    });
+    return el;
+  };
+  const num = (v, d = 0) => (Number.isFinite(v) ? v.toFixed(d) : "-");
+  const avg = (a) => (a.length ? a.reduce((s, v) => s + v, 0) / a.length : NaN);
+  const pct = (a, b) => (b > 0 ? (a / b) * 100 : NaN);
+
+  const readStats = async () => {
+    if (!pc) return;
+    const r = await pc.getStats();
+    const cur = { t: performance.now(), rtt: NaN, sent: 0, recv: 0, lostIn: 0, recvPk: 0, jitter: NaN, outLoss: NaN, fps: NaN, res: "" };
+    let pairId = null;
+    r.forEach((s) => { if (s.type === "transport" && s.selectedCandidatePairId) pairId = s.selectedCandidatePairId; });
+    r.forEach((s) => {
+      if (s.type === "candidate-pair" && (s.id === pairId || (!pairId && s.nominated && s.state === "succeeded"))) {
+        if (Number.isFinite(s.currentRoundTripTime)) cur.rtt = s.currentRoundTripTime * 1000;
+        cur.sent = s.bytesSent || 0; cur.recv = s.bytesReceived || 0;
+        const lc = r.get(s.localCandidateId), rc = r.get(s.remoteCandidateId);
+        if (lc && rc) stats.route = lc.candidateType + " → " + rc.candidateType + (lc.protocol ? " (" + lc.protocol + ")" : "");
+      } else if (s.type === "inbound-rtp") {
+        cur.lostIn += Math.max(0, s.packetsLost || 0); cur.recvPk += s.packetsReceived || 0;
+        if (s.kind === "audio" && Number.isFinite(s.jitter)) cur.jitter = s.jitter * 1000;
+        if (s.kind === "video") { if (Number.isFinite(s.framesPerSecond)) cur.fps = s.framesPerSecond; if (s.frameWidth) cur.res = s.frameWidth + "×" + s.frameHeight; }
+      } else if (s.type === "remote-inbound-rtp" && Number.isFinite(s.fractionLost)) {
+        cur.outLoss = Math.max(Number.isFinite(cur.outLoss) ? cur.outLoss : 0, s.fractionLost * 100);
+      }
+    });
+    const p = stats.prev;
+    if (p) {
+      const dt = (cur.t - p.t) / 1000;
+      const dLost = cur.lostIn - p.lostIn, dRecv = cur.recvPk - p.recvPk;
+      stats.samples.push({
+        rtt: cur.rtt, jitter: cur.jitter, outLoss: cur.outLoss, fps: cur.fps,
+        upKbps: dt > 0 ? ((cur.sent - p.sent) * 8) / 1000 / dt : NaN,
+        downKbps: dt > 0 ? ((cur.recv - p.recv) * 8) / 1000 / dt : NaN,
+        lossNow: pct(dLost, dLost + dRecv),
+      });
+    }
+    stats.prev = cur;
+    renderStats(cur, false);
+  };
+  const statsSummary = (cur) => {
+    const S = stats.samples, pick = (k) => S.map((s) => s[k]).filter(Number.isFinite);
+    const rtt = pick("rtt"), up = pick("upKbps"), down = pick("downKbps");
+    const lossTotal = cur ? pct(cur.lostIn, cur.lostIn + cur.recvPk) : NaN;
+    return { rtt, up, down, lossTotal, jitter: pick("jitter"), outLoss: pick("outLoss"), fps: pick("fps") };
+  };
+  const renderStats = (cur, final) => {
+    const S = stats.samples, last = S[S.length - 1] || {}, sum = statsSummary(cur);
+    const dur = Math.round((Date.now() - stats.start) / 1000);
+    const lines = [
+      (final ? "RINGKASAN " : "") + "Panggilan " + (stats.type === "video" ? "video" : "suara") + " • " + fmt(dur) + " • " + S.length + " sampel",
+      "Rute ICE   : " + stats.route,
+      "",
+      final ? "Latency (RTT) rata-rata : " + num(avg(sum.rtt)) + " ms" : "Latency (RTT)  : " + num(last.rtt) + " ms (rata-rata " + num(avg(sum.rtt)) + ")",
+      final ? "Latency (RTT) min/maks  : " + num(Math.min(...sum.rtt)) + " / " + num(Math.max(...sum.rtt)) + " ms" : "Jitter audio   : " + num(last.jitter, 1) + " ms",
+      final ? "Jitter audio rata-rata  : " + num(avg(sum.jitter), 1) + " ms" : "Packet loss    : " + num(last.lossNow, 2) + " % (total " + num(sum.lossTotal, 2) + " %)",
+      final ? "Packet loss masuk total : " + num(sum.lossTotal, 2) + " % (" + (cur ? cur.lostIn + " dari " + (cur.lostIn + cur.recvPk) : "-") + " paket)" : "Loss keluar    : " + num(last.outLoss, 2) + " % (dilaporkan lawan)",
+      final ? "Loss keluar maks        : " + num(sum.outLoss.length ? Math.max(...sum.outLoss) : NaN, 2) + " %" : "Throughput ↑   : " + num(last.upKbps) + " kbps",
+      final ? "Throughput ↑ rata-rata  : " + num(avg(sum.up)) + " kbps" : "Throughput ↓   : " + num(last.downKbps) + " kbps",
+      final ? "Throughput ↓ rata-rata  : " + num(avg(sum.down)) + " kbps" : "",
+    ];
+    if (stats.type === "video") lines.push(final ? "Video FPS rata-rata     : " + num(avg(sum.fps), 1) : "Video masuk    : " + (cur && cur.res ? cur.res : "-") + " @ " + num(last.fps, 0) + " fps");
+    lines.push("", "Diukur " + new Date().toLocaleString("id-ID") + " • " + (me.name || ""));
+    stats.body.textContent = lines.join("\n").replace(/\n{3,}/g, "\n\n");
+  };
+  const startStats = (type) => {
+    stopStats(false);
+    statsPanel().style.display = "block";
+    Object.assign(stats, { prev: null, samples: [], type, start: Date.now(), route: "-" });
+    stats.body.textContent = "Mengukur…";
+    stats.timer = setInterval(() => { readStats().catch(() => {}); }, 1000);
+  };
+  const stopStats = (final) => {
+    if (!stats.timer) return;
+    clearInterval(stats.timer); stats.timer = null;
+    if (final && stats.samples.length) {
+      renderStats(stats.prev, true);
+      console.info("[PawVibe] Statistik panggilan:\n" + stats.body.textContent);
+    }
+  };
+
   const postSignal = (type, payload) => api(cfg.urls.callBase + "/" + call.id + "/signal", { method: "POST", json: { type, payload } }).catch(() => {});
   const createPc = () => {
     pc = new RTCPeerConnection({ iceServers: cfg.ice });
@@ -398,7 +504,7 @@
       if (!pc) return;
       if (pc.connectionState === "connected") {
         setStatus("live", call.type === "video" ? "Live Clinic HD •" : "Voice Call Terhubung • Audio HD");
-        startTimer(); startBars();
+        startTimer(); startBars(); startStats(call.type);
       } else if (pc.connectionState === "failed") {
         toast("Koneksi panggilan gagal. Coba lagi atau gunakan jaringan yang sama."); endCall(true);
       }
