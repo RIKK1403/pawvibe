@@ -30,4 +30,8 @@ RUN composer dump-autoload --optimize --no-dev --no-interaction \
 COPY docker/start.sh /usr/local/bin/start
 RUN chmod +x /usr/local/bin/start
 
+# Port bawaan; hosting seperti Render bisa menggantinya lewat variabel PORT.
+ENV PORT=8080
+EXPOSE 8080
+
 CMD ["start"]
