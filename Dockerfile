@@ -1,9 +1,10 @@
-# Image produksi PawVibe untuk Render (atau hosting Docker lain).
+# Image produksi PawVibe untuk hosting Docker (Back4app, Render, dll.).
 # Aset tampilan sudah ada di public/assets, jadi tidak perlu tahap build Node/Vite.
 FROM php:8.3-apache
 
 # Ekstensi PHP: pdo_pgsql (database Neon), gd (kompresi foto), intl, zip, bcmath, opcache.
-ADD --chmod=0755 https://github.com/mlocati/docker-php-extension-installer/releases/latest/download/install-php-extensions /usr/local/bin/
+# Pemasang diambil dari image resminya (bukan ADD --chmod, yang diabaikan builder Kaniko di Back4app).
+COPY --from=mlocati/php-extension-installer /usr/bin/install-php-extensions /usr/local/bin/
 RUN install-php-extensions pdo_pgsql gd intl zip bcmath opcache
 
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
