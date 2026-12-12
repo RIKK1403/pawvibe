@@ -11,6 +11,14 @@ class Conversation extends Model
 {
     protected $fillable = ['user_id', 'dokter_id', 'pet_name', 'pet_type', 'soap_notes', 'prescription'];
 
+    protected function casts(): array
+    {
+        return [
+            'soap_notes' => 'encrypted',
+            'prescription' => 'encrypted',
+        ];
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class, 'user_id');

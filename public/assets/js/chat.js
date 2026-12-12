@@ -202,16 +202,61 @@
     try { addMessage(await api(cfg.urls.messages, { method: "POST", json: { body: text } })); }
     catch (err) { input.value = text; toast(err.message); }
   });
+  /* ---------- Kompresi foto sebelum dikirim ---------- */
+  // Foto kamera ponsel bisa 5-12 MB. Di sini foto diperkecil (resolusi & kualitas) di browser
+  // sebelum diunggah, sehingga cepat terkirim dan hemat kuota. EXIF (termasuk lokasi GPS) ikut terbuang.
+  const IMG = { maxSide: 1600, quality: 0.8, skipBelow: 300 * 1024, maxInput: 30 * 1024 * 1024 };
+  const fmtSize = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(b / 1024)) + " KB");
+  const loadBitmap = async (file) => {
+    if (window.createImageBitmap) {
+      try { return await createImageBitmap(file, { imageOrientation: "from-image" }); } catch (e) { /* coba cara lain */ }
+    }
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Foto tidak dapat dibaca.")); };
+      img.src = url;
+    });
+  };
+  const compressImage = async (file) => {
+    if (file.type === "image/gif") return file; // GIF bisa beranimasi, biarkan apa adanya
+    let bmp;
+    try { bmp = await loadBitmap(file); } catch (e) { return file; }
+    const w = bmp.naturalWidth || bmp.width, h = bmp.naturalHeight || bmp.height;
+    const scale = Math.min(1, IMG.maxSide / Math.max(w, h));
+    if (scale === 1 && file.size <= IMG.skipBelow) { if (bmp.close) bmp.close(); return file; } // sudah kecil
+    const cw = Math.round(w * scale), ch = Math.round(h * scale);
+    const canvas = document.createElement("canvas");
+    canvas.width = cw; canvas.height = ch;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cw, ch); // PNG transparan -> latar putih
+    ctx.drawImage(bmp, 0, 0, cw, ch);
+    if (bmp.close) bmp.close();
+    const blob = await new Promise((r) => canvas.toBlob(r, "image/jpeg", IMG.quality));
+    canvas.width = canvas.height = 0;
+    if (!blob || blob.size >= file.size) return file; // hasil tidak lebih kecil: pakai aslinya
+    return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg", lastModified: Date.now() });
+  };
+
   const fileInput = $("#attach-input");
-  $$("[data-attach]").forEach((b) => b.addEventListener("click", () => fileInput.click()));
+  let uploading = false;
+  $$("[data-attach]").forEach((b) => b.addEventListener("click", () => { if (!uploading) fileInput.click(); }));
   fileInput.addEventListener("change", async () => {
     const f = fileInput.files && fileInput.files[0];
     fileInput.value = "";
     if (!f) return;
     if (!f.type.startsWith("image/")) return toast("Hanya foto yang dapat dikirim.");
-    const fd = new FormData(); fd.append("image", f);
-    try { addMessage(await api(cfg.urls.messages, { method: "POST", form: fd })); toast("Foto terkirim ke chat."); }
-    catch (err) { toast(err.message); }
+    if (f.size > IMG.maxInput) return toast("Foto terlalu besar (maksimal 30 MB).");
+    uploading = true;
+    toast("Mengompres foto…");
+    try {
+      const out = await compressImage(f);
+      if (out.size > 4 * 1024 * 1024) throw new Error("Ukuran foto maksimal 4 MB, bahkan setelah dikompres.");
+      const fd = new FormData(); fd.append("image", out);
+      addMessage(await api(cfg.urls.messages, { method: "POST", form: fd }));
+      toast(out === f ? "Foto terkirim ke chat." : "Foto terkirim (" + fmtSize(f.size) + " → " + fmtSize(out.size) + ").");
+    } catch (err) { toast(err.message); }
+    finally { uploading = false; }
   });
 
   /* ---------- Catatan & resep (dokter) ---------- */

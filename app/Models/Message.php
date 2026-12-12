@@ -12,6 +12,11 @@ class Message extends Model
     // Setiap pesan baru memperbarui updated_at percakapan (untuk pengurutan daftar sesi)
     protected $touches = ['conversation'];
 
+    protected function casts(): array
+    {
+        return ['body' => 'encrypted'];
+    }
+
     public function conversation(): BelongsTo
     {
         return $this->belongsTo(Conversation::class);

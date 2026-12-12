@@ -14,6 +14,6 @@ class CallSignal extends Model
 
     protected function casts(): array
     {
-        return ['payload' => 'array'];
+        return ['payload' => 'encrypted:array'];
     }
 }

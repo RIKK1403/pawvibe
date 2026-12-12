@@ -13,6 +13,10 @@ PHP_CLI_SERVER_WORKERS=4 php artisan serve
 ```
 `PHP_CLI_SERVER_WORKERS=4` membuat server bawaan PHP melayani beberapa permintaan sekaligus (chat memakai polling tiap ~1,5 detik). Di Windows PowerShell: `$env:PHP_CLI_SERVER_WORKERS=4; php artisan serve`.
 
+Di Laragon: letakkan proyek di `C:\laragon\www\pawvibe`, klik **Start All**, lalu buka `https://pawvibe.test`. SSL sudah dikonfigurasi lewat vhost sendiri, jadi tidak perlu mengaktifkan menu **Apache > SSL** lagi (biarkan seperti sekarang agar tidak ada vhost 443 ganda). `public/.htaccess` otomatis mengalihkan HTTP ke HTTPS, kecuali `localhost`/`127.0.0.1` (agar `php artisan serve` tetap bisa dipakai).
+
+Sertifikat SSL lokal yang dipakai: `C:\laragon\etc\ssl\pawvibe.test.crt` dan `.key` (self-signed). Browser akan menampilkan peringatan sertifikat sekali; pilih **Advanced > Proceed to pawvibe.test**. Vhost HTTPS-nya ada di `C:\laragon\etc\apache2\sites-enabled\pawvibe-ssl.conf`, dan `APP_URL` di `.env` sudah diarahkan ke `https://pawvibe.test`.
+
 ## Akun contoh (kata sandi: `password`) — ganti sebelum dipakai sungguhan
 | Peran | Email |
 |---|---|
@@ -33,6 +37,15 @@ Untuk mencoba panggilan, login sebagai dokter di satu browser dan sebagai pemili
 - Memakai server STUN publik Google. Pada jaringan yang ketat (NAT simetris, jaringan kantor/kampus) sebagian panggilan bisa gagal tersambung; solusinya menambah server TURN di `ice` pada `ChatController::render()`.
 - Mikrofon/kamera hanya berfungsi di `localhost` atau HTTPS.
 
+## Keamanan data
+- **Enkripsi at-rest**: kolom `messages.body`, `conversations.soap_notes`, `conversations.prescription`, dan `call_signals.payload` memakai cast `encrypted`/`encrypted:array` Laravel (AES-256-CBC dengan `APP_KEY`).
+- **Foto chat**: dikompres lalu dienkripsi, disimpan di `storage/app/private/chat` (bukan `public/`). Hanya peserta percakapan yang bisa mengambilnya lewat route `GET /chat/{conversation}/messages/{message}/image`.
+- **Session**: `SESSION_ENCRYPT=true`, jadi isi session di database juga terenkripsi. Saat pertama kali diaktifkan, semua sesi lama tidak valid dan pengguna perlu login ulang.
+- **Password**: hash bcrypt (`BCRYPT_ROUNDS=12`), bukan enkripsi dua arah.
+- **Transport**: gunakan HTTPS. `.htaccess` mengalihkan `pawvibe.test` ke HTTPS; `php artisan serve` di `localhost` tetap HTTP tetapi tetap dianggap secure context oleh browser.
+- **Penting**: jangan mengganti `APP_KEY` setelah ada data. Data terenkripsi tidak bisa dibaca tanpa kunci lama. Backup `APP_KEY` dan database secara terpisah.
+- Untuk produksi: set `APP_ENV=production`, `APP_DEBUG=false`, gunakan sertifikat TLS tepercaya, dan simpan `APP_KEY` di secret manager.
+
 ## Berkas utama
-`routes/web.php`, `app/Http/Controllers/{Auth,Chat,Call,Admin,Appointment,Page}Controller.php`, `app/Http/Middleware/EnsureRole.php`, `app/Models/*`, `database/migrations/2024_02_01_*`, `database/seeders/DatabaseSeeder.php`, `resources/views/{chat,admin,home}.blade.php`, `resources/views/auth/*`, `public/assets/js/chat.js`.
-Foto yang dikirim lewat chat disimpan di `public/uploads/chat`.
+`routes/web.php`, `app/Http/Controllers/{Auth,Chat,Call,Admin,Appointment,Page}Controller.php`, `app/Http/Middleware/EnsureRole.php`, `app/Models/*`, `app/Support/{ImageCompressor,ChatImageStore}.php`, `database/migrations/*`, `database/seeders/DatabaseSeeder.php`, `resources/views/{chat,admin,home}.blade.php`, `resources/views/auth/*`, `public/assets/js/chat.js`.
+Foto chat sekarang disimpan terenkripsi di `storage/app/private/chat`; foto lama di `public/uploads/chat` masih bisa dibaca lewat route yang sama untuk kompatibilitas.

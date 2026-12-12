@@ -3,14 +3,16 @@
 namespace App\Http\Controllers;
 
 use App\Models\CallSignal;
-use App\Models\Conversation;
 use App\Models\ConsultationCall;
+use App\Models\Conversation;
 use App\Models\Message;
 use App\Models\User;
+use App\Support\ChatImageStore;
 use Illuminate\Contracts\View\View;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -36,6 +38,22 @@ class ChatController extends Controller
         $this->authorizeParticipant($conversation, $me);
 
         return $this->render($me, $this->conversationsFor($me), $conversation);
+    }
+
+    /** Sajikan foto chat yang tersimpan terenkripsi — hanya untuk peserta percakapan. */
+    public function image(Request $request, Conversation $conversation, Message $message): Response
+    {
+        $this->authorizeParticipant($conversation, $request->user());
+        abort_unless((int) $message->conversation_id === (int) $conversation->id, 404);
+
+        $image = $message->image_path ? (new ChatImageStore)->read($message->image_path) : null;
+        abort_if($image === null, 404);
+
+        return response($image['bytes'], 200, [
+            'Content-Type' => $image['mime'],
+            'Cache-Control' => 'private, no-store',
+            'X-Content-Type-Options' => 'nosniff',
+        ]);
     }
 
     /** Pemilik hewan memulai (atau membuka kembali) konsultasi dengan seorang dokter. */
@@ -137,10 +155,8 @@ class ChatController extends Controller
 
         $imagePath = null;
         if ($request->hasFile('image')) {
-            $file = $request->file('image');
-            $name = Str::uuid()->toString() . '.' . $file->guessExtension();
-            $file->move(public_path('uploads/chat'), $name);
-            $imagePath = 'uploads/chat/' . $name;
+            // Kompres, lalu enkripsi foto ke storage privat (tidak bisa diakses langsung)
+            $imagePath = (new ChatImageStore)->store($request->file('image'));
         }
 
         $message = $conversation->messages()->create([
@@ -174,7 +190,7 @@ class ChatController extends Controller
         if (! empty($data['send']) && $rx !== '') {
             $message = $conversation->messages()->create([
                 'sender_id' => $me->id,
-                'body' => "Resep digital:\n" . $rx,
+                'body' => "Resep digital:\n".$rx,
             ]);
         }
 
@@ -204,7 +220,9 @@ class ChatController extends Controller
             'id' => $m->id,
             'sender_id' => $m->sender_id,
             'body' => $m->body,
-            'image_url' => $m->image_path ? asset($m->image_path) : null,
+            'image_url' => $m->image_path
+                ? route('chat.image', ['conversation' => $m->conversation_id, 'message' => $m->id])
+                : null,
             'created_at' => $m->created_at ? $m->created_at->toIso8601String() : null,
         ];
     }

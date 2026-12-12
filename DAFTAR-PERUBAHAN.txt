@@ -1,0 +1,71 @@
+PAWVIBE - SALINAN TERBARU
+=======================
+
+Sumber       : C:\laragon\www\pawvibe
+Disalin      : 09 Desember 2026
+Ukuran       : 48,3 MB (9.069 file, termasuk vendor)
+Database     : SQLite, 5 akun contoh, tanpa data chat
+Kata sandi   : password (untuk semua akun contoh)
+
+FILE YANG DIUBAH
+----------------
+- .env.example
+- README.md
+- app/Http/Controllers/ChatController.php
+- app/Models/CallSignal.php
+- app/Models/Conversation.php
+- app/Models/Message.php
+- public/.htaccess
+- public/assets/js/chat.js
+- routes/web.php
+
+FILE BARU
+---------
+- app/Support/ChatImageStore.php
+- database/migrations/2026_12_09_000001_encrypt_sensitive_columns.php
+- tests/Feature/EncryptionTest.php
+
+FITUR KEAMANAN YANG SUDAH TERPASANG
+-----------------------------------
+1. Enkripsi at-rest dengan APP_KEY (AES-256-CBC):
+   - messages.body
+   - conversations.soap_notes
+   - conversations.prescription
+   - call_signals.payload (encrypted:array)
+2. Migration enkripsi data lama, aman dijalankan ulang.
+3. Foto chat:
+   - dikompres di browser (Canvas) dan di server (GD),
+   - dienkripsi lalu disimpan di storage/app/private/chat,
+   - diakses lewat route /chat/{conversation}/messages/{message}/image,
+   - hanya peserta percakapan yang boleh mengakses.
+4. SESSION_ENCRYPT=true, session di database terenkripsi.
+5. HTTP dialihkan ke HTTPS lewat public/.htaccess.
+6. APP_URL di .env sudah https://pawvibe.test.
+
+HASIL UJI
+---------
+- PHPUnit: 5 test, 35 assertion, semua lulus.
+- Uji live HTTPS: 47 dari 47 pemeriksaan lulus.
+- Kompresi server: 3000x2000 (2,77 MB) -> 1067x1600 (713,9 KB),
+  hemat 74,8%, orientasi EXIF diterapkan, metadata EXIF hilang.
+
+CARA MENJALANKAN
+----------------
+1. Salin folder ini ke C:\laragon\www\pawvibe (atau sesuaikan vhost).
+2. Buka Laragon, klik Start All.
+3. Buka https://pawvibe.test.
+4. Terima peringatan sertifikat self-signed: Advanced > Proceed.
+5. Login: admin@pawvibe.test, sarah@pawvibe.test, atau user@pawvibe.test.
+   Kata sandi: password.
+
+CATATAN PENTING
+---------------
+- Folder ini TIDAK menyertakan .git dan file log.
+- File .env IKUT disalin karena berisi APP_KEY. Jangan bagikan .env
+  secara publik; anggap APP_KEY sebagai kunci rahasia.
+- Konfigurasi SSL Laragon ada di luar folder ini:
+  C:\laragon\etc\apache2\sites-enabled\pawvibe-ssl.conf
+  C:\laragon\etc\ssl\pawvibe.test.crt dan .key
+  Jika folder ini dipindah ke komputer lain, buat vhost + sertifikat baru.
+- Jangan mengganti APP_KEY setelah ada data terenkripsi.
+- Ini bukan E2EE (Level 3). Server masih bisa membaca isi chat saat ditampilkan.

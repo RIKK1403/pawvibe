@@ -24,9 +24,12 @@ Route::middleware('guest')->group(function () {
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth')->name('logout');
 
 // Chat, voice call, video call (user & dokter)
-Route::middleware(['auth', EnsureRole::class . ':user,dokter'])->group(function () {
+Route::middleware(['auth', EnsureRole::class.':user,dokter'])->group(function () {
     Route::get('/chat', [ChatController::class, 'index'])->name('chat');
     Route::get('/chat/{conversation}', [ChatController::class, 'show'])->whereNumber('conversation')->name('chat.show');
+    Route::get('/chat/{conversation}/messages/{message}/image', [ChatController::class, 'image'])
+        ->whereNumber(['conversation', 'message'])
+        ->name('chat.image');
     Route::get('/chat/{conversation}/poll', [ChatController::class, 'poll'])->whereNumber('conversation')->name('chat.poll');
     Route::post('/chat/{conversation}/messages', [ChatController::class, 'send'])->whereNumber('conversation')->name('chat.messages');
     Route::post('/chat/{conversation}/notes', [ChatController::class, 'notes'])->whereNumber('conversation')->name('chat.notes');
@@ -38,11 +41,11 @@ Route::middleware(['auth', EnsureRole::class . ':user,dokter'])->group(function 
     Route::post('/calls/{call}/signal', [CallController::class, 'signal'])->whereNumber('call')->name('calls.signal');
 });
 Route::post('/chat/start', [ChatController::class, 'start'])
-    ->middleware(['auth', EnsureRole::class . ':user'])
+    ->middleware(['auth', EnsureRole::class.':user'])
     ->name('chat.start');
 
 // Panel admin
-Route::middleware(['auth', EnsureRole::class . ':admin'])->prefix('admin')->name('admin.')->group(function () {
+Route::middleware(['auth', EnsureRole::class.':admin'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/', [AdminController::class, 'index'])->name('index');
     Route::post('/users', [AdminController::class, 'storeUser'])->name('users.store');
     Route::post('/users/{user}/role', [AdminController::class, 'updateRole'])->whereNumber('user')->name('users.role');
