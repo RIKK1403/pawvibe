@@ -1,6 +1,6 @@
 # PawVibe Laravel — login 3 peran, chat, voice call, video call
 
-Folder ini adalah *overlay*: salin ke atas proyek Laravel 11/12 (timpa berkas yang sama).
+Folder ini adalah *overlay*: salin ke atas proyek Laravel 13 (timpa berkas yang sama).
 
 ```bash
 # sekali saja, bila proyek belum ada
